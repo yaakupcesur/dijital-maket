@@ -226,7 +226,19 @@ function seritYakin(p){
   return seritler.some(([a, b]) => { const ab = b.clone().sub(a), u = THREE.MathUtils.clamp(p.clone().sub(a).dot(ab) / ab.lengthSq(), 0, 1);
     return a.clone().addScaledVector(ab, u).distanceTo(p) < .45; });
 }
+// Telefon GPU'ları az ışık kaldırır (shader uniform sınırı ~224-256): sınırı aşınca akşam modu hiç açılmaz.
+// Masaüstünde bütün ışıklar; telefonda öncelikli 12 spot + 8 nokta ışık, LED şerit alan ışığı yerine parıltı bandı.
+function isikButcesi(){
+  const g = renderer.getContext(), u = g.getParameter(g.MAX_FRAGMENT_UNIFORM_VECTORS) || 0;
+  const dokunmatik = matchMedia("(pointer: coarse)").matches;
+  if (u >= 1000 && !dokunmatik) return {spot: 99, nokta: 99, alan: true};
+  if (u >= 1000) return {spot: 14, nokta: 12, alan: false};
+  return {spot: 10, nokta: 6, alan: false};
+}
 function isiklariKur(liste){
+  const B = isikButcesi(); let nSpot = 0;
+  // önce ağaç uplight'ları ve kamelya spotları (görüntünün ana ışıkları)
+  liste = liste.slice().sort((a, b) => (b.tip === "spot") - (a.tip === "spot") || (b.guc || 0) - (a.guc || 0));
   // Akşam ışıkları YALNIZ modelden: Rhino render ışıkları (yer, yön, açı, renk aynen) + aydınlatma planındaki
   // armatür gövdeleri (bollard, duvar apliği, baba feneri). Her kaynağın gözünde küçük parıltı: yandığı belli olsun.
   lambaGrubu = new THREE.Group();
@@ -238,6 +250,7 @@ function isiklariKur(liste){
     const p = new THREE.Vector3().fromArray(k.p);
     if (k.tip === "spot"){
       const yukari = k.d[1] > 0.3;   // ağaç/servi uplight: tacı yıkar
+      if (nSpot++ >= B.spot){ parilti(p.clone().add(new THREE.Vector3(0, yukari ? .12 : -.05, 0)), yukari ? .45 : .26, .6); return; }
       // Yumuşak: geniş yarı gölge (penumbra) + uzun sönüm; render'daki gibi kenarsız ışık
       const l = new THREE.SpotLight(renk, k.guc * (yukari ? 5 : 4.5), yukari ? 14 : 7,
         Math.min(k.aci * (yukari ? 1.3 : 1.25), 1.25), .95, 1.8);
@@ -257,26 +270,32 @@ function isiklariKur(liste){
       }
     }
   });
-  yakin.forEach(y => { const l = new THREE.PointLight(y.renk, Math.min(1.8, y.guc * 2.4), 3.2, 2); l.position.copy(y.p); lambaGrubu.add(l); });
+  const noktalar = [];
+  yakin.forEach(y => noktalar.push({p: y.p, renk: y.renk, guc: Math.min(1.8, y.guc * 2.4), mesafe: 3.2, onem: 3}));
   // LED şeritleri (kamelya saçak + tavan kanalı): gerçek alan ışığı, şerit boyunca aşağı; yüzeylerde yansıması görünür
-  if (seritler.length) THREE.RectAreaLightUniformsLib.init();
+  if (seritler.length && B.alan) THREE.RectAreaLightUniformsLib.init();
   const bant = bantDokusu();
   seritler.forEach(([a, b]) => {
     const yon = b.clone().sub(a), boy = yon.length(); yon.normalize();
     const m = a.clone().add(b).multiplyScalar(.5);
-    const l = new THREE.RectAreaLight(0xffc98a, 7, boy, .1);
     const z = new THREE.Vector3(0, 1, 0), y = new THREE.Vector3().crossVectors(z, yon);
-    l.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(yon, y, z)); l.position.copy(m).add(new THREE.Vector3(0, -.03, 0));
-    lambaGrubu.add(l);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(yon, y, z));
+    if (B.alan){
+      const l = new THREE.RectAreaLight(0xffc98a, 7, boy, .1);
+      l.quaternion.copy(q); l.position.copy(m).add(new THREE.Vector3(0, -.03, 0));
+      lambaGrubu.add(l);
+    }
     // Şeridin hemen altında yumuşak parıltı bandı (render'daki ışık taşması)
     const p = new THREE.Mesh(new THREE.PlaneGeometry(boy, .32), new THREE.MeshBasicMaterial({map: bant, transparent: true,
       blending: THREE.AdditiveBlending, depthWrite: false, opacity: .75, side: THREE.DoubleSide, color: 0xffd7a0}));
-    p.quaternion.copy(l.quaternion); p.position.copy(m).add(new THREE.Vector3(0, -.04, 0)); lambaGrubu.add(p);
+    p.quaternion.copy(q); p.position.copy(m).add(new THREE.Vector3(0, -.04, 0)); lambaGrubu.add(p);
   });
   // Bollard: alçak, yola aşağı ışık havuzu
-  bollardlar.forEach(b => { const l = new THREE.PointLight(0xffc489, 2.2, 3.6, 2); l.position.copy(b); lambaGrubu.add(l); parilti(b, .24, .6); });
+  bollardlar.forEach(b => { noktalar.push({p: b, renk: new THREE.Color(0xffc489), guc: 2.2, mesafe: 3.6, onem: 2}); parilti(b, .24, .6); });
   // Duvar apliği: duvardan biraz önde, yukarı-aşağı yıkama
-  aplikler.forEach(a => { const l = new THREE.PointLight(0xffc489, .9, 3.2, 2); l.position.copy(a); lambaGrubu.add(l); parilti(a, .24, .55); });
+  aplikler.forEach(a => { noktalar.push({p: a, renk: new THREE.Color(0xffc489), guc: .9, mesafe: 3.2, onem: 1}); parilti(a, .24, .55); });
+  noktalar.sort((a, b) => b.onem - a.onem || b.guc - a.guc).slice(0, B.nokta).forEach(n => {
+    const l = new THREE.PointLight(n.renk, n.guc, n.mesafe, 2); l.position.copy(n.p); lambaGrubu.add(l); });
   // Baba fenerleri: gövde parlar + küçük parıltı
   fenerler.forEach(f => parilti(f, .24, .55));
   lambaGrubu.visible = false; sahne.add(lambaGrubu);
