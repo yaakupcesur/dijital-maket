@@ -228,14 +228,37 @@ function seritYakin(p){
 }
 // Telefon GPU'ları az ışık kaldırır (shader uniform sınırı ~224-256): sınırı aşınca akşam modu hiç açılmaz.
 // Masaüstünde bütün ışıklar; telefonda öncelikli 12 spot + 8 nokta ışık, LED şerit alan ışığı yerine parıltı bandı.
+// Kademeler: ışık hesabı cihaza sığmazsa model hiç çizilmez; akşama geçişte derleme denetlenir, sığmazsa bir alt kademe.
+const KADEME = [{spot: 99, nokta: 99, alan: true}, {spot: 12, nokta: 8, alan: false}, {spot: 6, nokta: 4, alan: false},
+                {spot: 3, nokta: 2, alan: false}, {spot: 0, nokta: 0, alan: false}];
+let kademe = null;
 function isikButcesi(){
-  const g = renderer.getContext(), u = g.getParameter(g.MAX_FRAGMENT_UNIFORM_VECTORS) || 0;
-  const dokunmatik = matchMedia("(pointer: coarse)").matches;
-  if (u >= 1000 && !dokunmatik) return {spot: 99, nokta: 99, alan: true};
-  if (u >= 1000) return {spot: 14, nokta: 12, alan: false};
-  return {spot: 10, nokta: 6, alan: false};
+  if (kademe === null){
+    const g = renderer.getContext(), u = g.getParameter(g.MAX_FRAGMENT_UNIFORM_VECTORS) || 0;
+    const dokunmatik = matchMedia("(pointer: coarse)").matches;
+    kademe = (u >= 1000 && !dokunmatik) ? 0 : (u >= 1000 ? 1 : 2);
+  }
+  return KADEME[kademe];
+}
+function derlemeBozuk(){
+  return renderer.info.programs.some(p => p.diagnostics && p.diagnostics.runnable === false);
+}
+function aksamDenetle(){
+  // Akşam ışıklarıyla bir kare çiz; derleme bozuksa ışığı azaltıp yeniden kur (model her durumda görünür kalır)
+  for (let deneme = 0; deneme < KADEME.length; deneme++){
+    renderer.render(sahne, kamera);
+    if (!derlemeBozuk()) return;
+    if (kademe >= KADEME.length - 1) return;
+    kademe++;
+    const eski = lambaGrubu; sahne.remove(eski);
+    eski.traverse(o => { if (o.dispose) o.dispose(); });
+    renderer.info.programs.forEach(p => { if (p.diagnostics && p.diagnostics.runnable === false) p.diagnostics = undefined; });
+    isiklariKur(ISIK_LISTE); lambaGrubu.visible = true;
+    sahne.traverse(o => { if (o.isMesh) o.material.needsUpdate = true; });
+  }
 }
 function isiklariKur(liste){
+  ISIK_LISTE = liste;
   const B = isikButcesi(); let nSpot = 0;
   // önce ağaç uplight'ları ve kamelya spotları (görüntünün ana ışıkları)
   liste = liste.slice().sort((a, b) => (b.tip === "spot") - (a.tip === "spot") || (b.guc || 0) - (a.guc || 0));
@@ -306,6 +329,7 @@ function modAyarla(gece){
   $("gunduzDug").setAttribute("aria-pressed", String(!gece)); $("aksamDug").setAttribute("aria-pressed", String(gece));
   $("gunesKutu").hidden = gece; $("gunOynat").hidden = gece;
   if (lambaGrubu) lambaGrubu.visible = gece;
+  if (gece && lambaGrubu) aksamDenetle();
   if (sonAci) aciGoster(sonAci);
   if (BAKIS.length){ renderer.render(sahne, kamera); okunurluk(); }
   sahne.environment = gece ? ORTAM_AKSAM : ORTAM_GUN;
