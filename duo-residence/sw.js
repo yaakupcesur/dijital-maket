@@ -1,5 +1,5 @@
 /* CEKA dijital maket: şifreli dosyaları bağlantıdaki kodla açar */
-const V='ea9fcd4272',C='maket-duo-residence',K=new URL('./',self.location).pathname,D=new URL('./',self.location).href;let A=null;
+const V='740b455ef6',C='maket-duo-residence',K=new URL('./',self.location).pathname,D=new URL('./',self.location).href;let A=null;
 const DB=()=>new Promise((o,e)=>{const r=indexedDB.open(C,1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>o(r.result);r.onerror=()=>e(r.error)});
 const is_=async(m,f)=>{const d=await DB();return new Promise((o,e)=>{const r=f(d.transaction('s',m).objectStore('s'));r.onsuccess=()=>o(r.result);r.onerror=()=>e(r.error)})};
 const coz=(k,b)=>crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(b,0,12)},k,new Uint8Array(b,12));
